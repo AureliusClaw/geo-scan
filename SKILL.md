@@ -1,12 +1,12 @@
 ---
 name: geo-scan
 description: Audit the answer-engine readiness (ChatGPT, Perplexity, Claude, Gemini, AI Overviews) of one public website URL and produce a prioritised fix list. Use when someone gives a public site or page URL and asks whether AI engines can crawl, cite or quote it, or wants its robots.txt / snippet-permission / schema check or quotability score. Not for - private or intranet hosts, JS-rendered SPAs, SEO keyword research, writing content to beat competitors. English and German quotability scoring. No API key, no account, Python stdlib only.
-version: 1.2.6
+version: 1.2.7
 license: MIT
 permissions:
-  network: outbound HTTP(S) GET only; public hosts by default — ftp:, file: and every other scheme are refused before a socket opens; robots.txt obeyed with RFC 9309 matching (wildcards, end anchors, Crawl-delay); max 25 pages; hard 120 s ceiling, the Hermes plugin asks for 90 s
-  filesystem: read plugin dir; write only the named report files under out_dir (--out-dir, which must sit inside the working directory; the plugin confines it to ~/.hermes/cache or cwd), and only when save=true
-  no_credentials: reads, sends and stores no credentials or secrets
+  network: "outbound HTTP(S) GET only; public hosts by default; ftp:, file: and every other scheme are refused before a socket opens; robots.txt obeyed with RFC 9309 matching (wildcards, end anchors, Crawl-delay, pacing held across redirects); max 25 pages; hard 120 s ceiling that also bounds connect, TLS and download; the Hermes plugin asks for 90 s"
+  filesystem: "read plugin dir only; write only the named report files under out_dir (--out-dir, which must sit inside the working directory; the plugin confines it to ~/.hermes/cache or cwd), and only when save=true"
+  no_credentials: "reads, sends and stores no credentials or secrets"
 metadata:
   author: Aurelius
   homepage: https://github.com/AureliusClaw/geo-scan
@@ -118,6 +118,6 @@ hand to a client — it is the part that can be re-checked.
 - It is a single automated sample with no human review. Use the same `--pages` value for
   before/after comparisons.
 - Sent with `User-Agent: geo-scan/<version>` — the running version, currently
-  `geo-scan/1.2.6 (+https://github.com/AureliusClaw/geo-scan; answer-engine readiness audit)` —
+  `geo-scan/1.2.7 (+https://github.com/AureliusClaw/geo-scan; answer-engine readiness audit)` —
   so a site owner can find this run in their own logs. They can opt out with
   `User-agent: geo-scan` / `Disallow: /`.

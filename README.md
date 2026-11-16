@@ -5,7 +5,7 @@ One file. No API key. No account. No dependencies beyond the Python standard lib
 `geo_scan.py` reads a public website the way an answer engine's crawler would and scores
 **how readily engines such as ChatGPT search, Perplexity, Claude, Gemini / Google AI
 Overviews and Copilot can fetch, parse and quote it**, on a 0–100 scale. It then lists
-the changes that would raise the score. Version 1.2.6.
+the changes that would raise the score. Version 1.2.7.
 
 **Language coverage:** quotability scoring matches definitional, comparison and question
 phrases in **English and German**. German patterns landed in 1.2.3, after a 45-site
@@ -52,7 +52,7 @@ TLS. On macOS with a python.org Python, run `Install Certificates.command` once.
 
 ## How it behaves on your site
 
-* User-Agent: `geo-scan/<version>` — currently `geo-scan/1.2.6 (+https://github.com/AureliusClaw/geo-scan; answer-engine readiness audit)`.
+* User-Agent: `geo-scan/<version>` — currently `geo-scan/1.2.7 (+https://github.com/AureliusClaw/geo-scan; answer-engine readiness audit)`.
 * It reads `robots.txt` first and obeys it for its own token `geo-scan` (and `*`) on every
   later request, redirect targets included. Matching follows RFC 9309: `*` wildcards, `$`
   end anchors, longest match wins with `Allow` taking ties, the most specific matching

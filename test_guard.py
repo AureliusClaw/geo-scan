@@ -206,6 +206,81 @@ kind, msg = with_no_sockets(lambda: sc.fetch("ftp://example.com/sitemap.xml", 40
 check("robots Sitemap: ftp:// is skipped, not fetched", kind == "Skipped")
 
 
+# --- redirect chains: paced, capped, deadline-bound ---------------------------------
+import io  # noqa: E402
+import time as _time  # noqa: E402
+import urllib.request as _ur  # noqa: E402
+
+sc2 = gs.Scanner("https://example.com", budget=30, public_only=True)
+sc2.delay = 0.0
+rd = next(h for h in sc2._opener.handlers if isinstance(h, gs._GuardedRedirect))
+check("redirect handler is paced by the scanner itself",
+      getattr(rd._pace, "__self__", None) is sc2
+      and rd._pace.__func__ is gs.Scanner._pace_redirect)
+hd = next(h for h in sc2._opener.handlers if isinstance(h, gs._ValidatedHTTPHandler))
+hsd = next(h for h in sc2._opener.handlers if isinstance(h, gs._ValidatedHTTPSHandler))
+check("http handler carries the scan deadline to connect", hd._deadline == sc2.deadline)
+check("https handler carries the scan deadline to connect", hsd._deadline == sc2.deadline)
+
+_gai = socket.getaddrinfo
+socket.getaddrinfo = lambda h, p, *a, **k: [(socket.AF_INET, 1, 6, "", ("93.184.216.34", p))]
+try:
+    # a chain of same-host hops, mimicking urllib's per-chain redirect_dict
+    req = _ur.Request("https://example.com/start")
+    kinds, lastmsg = [], ""
+    for i in range(1, 7):
+        u = f"https://example.com/h{i}"
+        try:
+            out = rd.redirect_request(req, io.BytesIO(b""), 302, "Found", {}, u)
+            kinds.append("ok")
+            req = out
+            req.redirect_dict = {u: 1}
+        except gs.Skipped as e:
+            lastmsg = str(e)
+            break
+    check("same-host chain follows 4 hops", kinds.count("ok") == 4)
+    check(f"5th hop refused by the chain cap ({lastmsg[:40]})", "hops" in lastmsg)
+    req2 = _ur.Request("https://example.com/fresh")
+    out2 = rd.redirect_request(req2, io.BytesIO(b""), 301, "Moved", {},
+                               "https://example.com/new")
+    check("new chain resets the hop counter",
+          out2 is not None and out2.full_url.endswith("/new"))
+    # the deadline reaches all the way down into the dial
+    conn = gs._ValidatedHTTPConnection("example.com", 80, timeout=15,
+                                        guard=gs.HostGuard(True, None),
+                                        deadline=_time.monotonic() - 5)
+    try:
+        conn.connect()
+        check("spent deadline stops the dial itself", False)
+    except gs.Skipped as e:
+        check("spent deadline stops the dial itself", "budget" in str(e))
+finally:
+    socket.getaddrinfo = _gai
+
+kind, msg = with_no_sockets(lambda: gs._validated_socket(
+    "example.com", 443, [(4, "93.184.216.34")], 15, None,
+    deadline=_time.monotonic() - 1))
+check("_validated_socket refuses to dial past the deadline",
+      kind == "Skipped" and "budget" in msg)
+
+sc4 = gs.Scanner("https://example.com", budget=30)
+sc4.delay = 0.35
+sc4._last = _time.monotonic()
+t0 = _time.monotonic()
+sc4._pace_redirect()
+check("redirect hop waits out the crawl delay", _time.monotonic() - t0 >= 0.30)
+
+sc5 = gs.Scanner("https://example.com", budget=30)
+sc5.deadline = _time.monotonic() + 0.5
+t0 = _time.monotonic()
+try:
+    sc5._pace_redirect()
+    check("hop refused when the budget is spent", False)
+except gs.Skipped as e:
+    check("hop refused when the budget is spent, without sleeping",
+          "budget" in str(e) and _time.monotonic() - t0 < 0.2)
+
+
 # --- budgets and report paths ----------------------------------------------------------
 check("--budget above the ceiling is clamped",
       gs.Scanner("https://example.com", budget=10 ** 6, public_only=True).deadline

@@ -57,7 +57,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
 
-__version__ = "1.2.6"
+__version__ = "1.2.7"
 UA_TOKEN = "geo-scan"
 UA = f"{UA_TOKEN}/{__version__} (+https://github.com/AureliusClaw/geo-scan; answer-engine readiness audit)"
 
@@ -69,6 +69,7 @@ MIN_BUDGET = 10
 DEFAULT_OUT_DIR = "out"      # --json/--md write here, and nowhere else
 MIN_DELAY = 1.0               # seconds between requests; Crawl-delay raises it
 SOCKET_TIMEOUT = 15
+MAX_REDIRECTS = 4             # hops per redirect chain, urllib's own default, made ours
 CAP_ROBOTS = 512 * 1024       # RFC 9309 lets crawlers stop at 500 KiB
 CAP_LLMS = 1024 * 1024
 CAP_SITEMAP = 5 * 1024 * 1024
@@ -239,31 +240,57 @@ def _decode(raw, content_type):
 
 
 class _GuardedRedirect(urllib.request.HTTPRedirectHandler):
-    """Follows a redirect only if the target passes the same checks as a direct fetch."""
+    """Follows a redirect only if the target passes the same checks as a direct fetch.
 
-    def __init__(self, check):
+    Pacing is held here too: urllib would issue the redirect's follow-up GET the instant
+    the 3xx arrives, which is a second request inside the same second and a burst the
+    site did not agree to. So the redirect waits out the same delay a normal fetch
+    waits out before it hands the new request back to urllib.
+    """
+
+    def __init__(self, check, pace=None):
         super().__init__()
         self._check = check
+        self._pace = pace or (lambda: None)
+        self._hops = 0
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # urllib attaches redirect_dict to a request after its first hop, so its
+        # absence marks a new chain: the counter counts hops per chain, never
+        # across the scan's pages, and a 25-page site with one redirect each is fine.
+        if not hasattr(req, "redirect_dict"):
+            self._hops = 0
+        self._hops += 1
+        if self._hops > MAX_REDIRECTS:
+            fp.close()
+            raise Skipped(f"redirect chain longer than {MAX_REDIRECTS} hops")
         try:
             self._check(newurl)
+            self._pace()
         except Skipped:
             fp.close()
             raise
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _validated_socket(host, port, ips, timeout, source_address=None):
-    """Open the TCP socket to one of the already-validated addresses."""
+def _validated_socket(host, port, ips, timeout, source_address=None, deadline=None):
+    """Open the TCP socket to one of the already-validated addresses.
+
+    Every dial attempt is bounded by the scan's wall clock, not just by its own socket
+    timeout: N addresses at 15 s each would otherwise spend N×15 s before the scan's
+    time limit was ever consulted.
+    """
     last = None
     for version, ip in ips:
         sock = None
         family = socket.AF_INET6 if version == 6 else socket.AF_INET
         addr = (ip, port, 0, 0) if version == 6 else (ip, port)
         try:
+            left = timeout if deadline is None else min(timeout, deadline - time.monotonic())
+            if left < 1:
+                raise Skipped("scan time budget exhausted before connect")
             sock = socket.socket(family, socket.SOCK_STREAM)
-            sock.settimeout(socket.getdefaulttimeout() if timeout is None else timeout)
+            sock.settimeout(left)
             if source_address:
                 sock.bind(source_address)
             sock.connect(addr)
@@ -285,29 +312,32 @@ class _ValidatedHTTPConnection(http.client.HTTPConnection):
     second time after the check, which is what closes DNS rebinding (T09).
     """
 
-    def __init__(self, host, port=None, timeout=None, source_address=None, *, guard=None):
+    def __init__(self, host, port=None, timeout=None, source_address=None, *,
+                 guard=None, deadline=None):
         super().__init__(host, port, timeout=timeout, source_address=source_address)
         self._guard = guard
+        self._deadline = deadline
 
     def connect(self):
         ips = self._guard.approve(self.host, self.port)
         self.sock = _validated_socket(self.host, self.port, ips, self.timeout,
-                                       self.source_address)
+                                       self.source_address, deadline=self._deadline)
 
 
 class _ValidatedHTTPSConnection(http.client.HTTPSConnection):
     """HTTPS to a validated IP, with SNI and certificate checks still on the hostname."""
 
     def __init__(self, host, port=None, timeout=None, source_address=None, *,
-                 context=None, guard=None):
+                 context=None, guard=None, deadline=None):
         super().__init__(host, port, timeout=timeout, source_address=source_address,
                          context=context)
         self._guard = guard
+        self._deadline = deadline
 
     def connect(self):
         ips = self._guard.approve(self.host, self.port)
         raw = _validated_socket(self.host, self.port, ips, self.timeout,
-                                self.source_address)
+                                self.source_address, deadline=self._deadline)
         try:
             self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
         except Exception:
@@ -335,22 +365,25 @@ class HostGuard:
 
 
 class _ValidatedHTTPHandler(urllib.request.HTTPHandler):
-    def __init__(self, guard):
+    def __init__(self, guard, deadline=None):
         super().__init__()
         self._guard = guard
+        self._deadline = deadline
 
     def http_open(self, req):
-        return self.do_open(_ValidatedHTTPConnection, req, guard=self._guard)
+        return self.do_open(_ValidatedHTTPConnection, req, guard=self._guard,
+                            deadline=self._deadline)
 
 
 class _ValidatedHTTPSHandler(urllib.request.HTTPSHandler):
-    def __init__(self, guard, context=None):
+    def __init__(self, guard, context=None, deadline=None):
         super().__init__(context=context)
         self._guard = guard
+        self._deadline = deadline
 
     def https_open(self, req):
         return self.do_open(_ValidatedHTTPSConnection, req, context=self._context,
-                            guard=self._guard)
+                            guard=self._guard, deadline=self._deadline)
 
 
 class Scanner:
@@ -385,12 +418,29 @@ class Scanner:
         self._opener = urllib.request.OpenerDirector()
         for handler in (urllib.request.ProxyHandler({}),
                         urllib.request.UnknownHandler(),
-                        _ValidatedHTTPHandler(self.guard),
-                        _ValidatedHTTPSHandler(self.guard, context=ssl.create_default_context()),
-                        _GuardedRedirect(self._guard_redirect),
+                        _ValidatedHTTPHandler(self.guard, deadline=self.deadline),
+                        _ValidatedHTTPSHandler(self.guard,
+                                              context=ssl.create_default_context(),
+                                              deadline=self.deadline),
+                        _GuardedRedirect(self._guard_redirect, pace=self._pace_redirect),
                         urllib.request.HTTPDefaultErrorHandler(),
                         urllib.request.HTTPErrorProcessor()):
             self._opener.add_handler(handler)
+
+    def _pace_redirect(self):
+        """Pacing held on the redirect hop, not just the first request.
+
+        urllib fires the follow-up GET the instant the 3xx lands; without this the
+        hop ignores the delay the site asked for. Same delay, same deadline check,
+        then the hop's own timestamp becomes the anchor for the next one.
+        """
+        now = time.monotonic()
+        wait = 0.0 if self._last is None else max(0.0, self._last + self.delay - now)
+        if self.deadline - now - wait < 1:
+            raise Skipped("scan time budget exhausted before redirect hop")
+        if wait:
+            time.sleep(wait)
+        self._last = time.monotonic()
 
     def remaining(self):
         return self.deadline - time.monotonic()
@@ -449,6 +499,9 @@ class Scanner:
         })
         t0 = time.monotonic()
         self.requests += 1
+        # anchor the pacing clock at issue time: a 3xx arriving inside this open()
+        # paces its follow-up GET against t0, not against some older request
+        self._last = t0
         try:
             with self._opener.open(req, timeout=min(SOCKET_TIMEOUT, remaining)) as r:
                 raw, truncated = self._read(r, cap)
