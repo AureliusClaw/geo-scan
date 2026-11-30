@@ -1,7 +1,7 @@
 ---
 name: geo-scan
-description: Audit the answer-engine readiness (ChatGPT, Perplexity, Claude, Gemini, AI Overviews) of one public website URL and produce a prioritised fix list. Use when someone gives a public site or page URL and asks whether AI engines can crawl, cite or quote it, or wants its robots.txt / snippet-permission / schema check or quotability score. Not for - private or intranet hosts, JS-rendered SPAs, SEO keyword research, writing content to beat competitors. English and German quotability scoring. No API key, no account, Python stdlib only.
-version: 1.2.8
+description: Audit the answer-engine readiness (ChatGPT, Perplexity, Claude, Gemini, AI Overviews) of one public website URL and produce a prioritised fix list. Use when someone gives a public site or page URL and asks whether AI engines can crawl, cite or quote it, or wants its robots.txt / snippet-permission / schema check or quotability score. Private, intranet and loopback hosts are refused by default; the only override is the --allow-private flag typed explicitly on the command line, which widens the http(s) address check to private ranges, prints a warning and records public_only=false in the report - never passed by the Hermes plugin, and ftp, file and all other URL schemes stay refused even with it. Not for - JS-rendered SPAs, SEO keyword research, writing content to beat competitors. English and German quotability scoring. No API key, no account, Python stdlib only.
+version: 1.2.9
 license: MIT
 permissions:
   - network
@@ -122,6 +122,6 @@ hand to a client — it is the part that can be re-checked.
 - It is a single automated sample with no human review. Use the same `--pages` value for
   before/after comparisons.
 - Sent with `User-Agent: geo-scan/<version>` — the running version, currently
-  `geo-scan/1.2.8 (+https://github.com/AureliusClaw/geo-scan; answer-engine readiness audit)` —
+  `geo-scan/1.2.9 (+https://github.com/AureliusClaw/geo-scan; answer-engine readiness audit)` —
   so a site owner can find this run in their own logs. They can opt out with
   `User-agent: geo-scan` / `Disallow: /`.

@@ -58,7 +58,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
 
-__version__ = "1.2.8"
+__version__ = "1.2.9"
 UA_TOKEN = "geo-scan"
 UA = f"{UA_TOKEN}/{__version__} (+https://github.com/AureliusClaw/geo-scan; answer-engine readiness audit)"
 
@@ -1313,7 +1313,9 @@ def scan(root, max_pages=DEFAULT_PAGES, budget=DEFAULT_BUDGET, public_only=True,
     gate = len(s_blocked) == len(SEARCH_AGENTS)
     ev = [robots_note,
           f"{len(SEARCH_AGENTS) - len(s_blocked)}/{len(SEARCH_AGENTS)} search/retrieval agents may "
-          f"fetch the root" + (f" and {len(samples)} sampled paths" if samples else "")]
+          f"fetch the root" + (f" and {len(samples)} sampled path"
+                               + ("" if len(samples) == 1 else "s")
+                               if samples else "")]
     if s_blocked:
         ev.append(f"BLOCKED: {', '.join(s_blocked)}")
     if s_partial:
